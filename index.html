@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Karta Cyklu">
+  <title>Karta Cyklu (Metoda Rötzera)</title>
+  <style>
+    :root {
+      --primary: #d6336c;
+      --bg: #f8f9fa;
+      --card: #ffffff;
+      --text: #212529;
+      --border: #dee2e6;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 16px;
+      padding-bottom: 40px;
+    }
+    h1 { font-size: 1.4rem; margin: 0 0 12px 0; color: var(--primary); }
+    h2 { font-size: 1.1rem; margin: 0 0 10px 0; }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+    .btn {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-block;
+      text-align: center;
+    }
+    .btn-outline { background: transparent; border: 1px solid var(--primary); color: var(--primary); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    label { display: block; font-size: 0.85rem; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
+    input[type="date"], input[type="number"], select, textarea {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 1rem;
+      box-sizing: border-box;
+      background: #fff;
+    }
+    .checkbox-group { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+    .checkbox-group label { display: flex; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
+    .status-box {
+      background: #fff0f6;
+      border-left: 4px solid var(--primary);
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      margin-top: 10px;
+      line-height: 1.45;
+    }
+    .chart-wrapper {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid #f1f3f5;
+      border-radius: 8px;
+      background: #fff;
+    }
+    canvas { display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: #f1f3f5; }
+    tr { cursor: pointer; }
+    tr:hover { background: #fff0f6; }
+    .tag { padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; display: inline-block; margin-bottom: 2px; }
+    .tag-period { background: #ffc9c9; color: #c92a2a; }
+    .tag-mucus { background: #d0ebff; color: #1864ab; }
+    .tag-dist { background: #ffe8cc; color: #d9480f; }
+    .footer-note { font-size: 0.75rem; color: #6c757d; margin-top: 20px; text-align: center; }
+  </style>
+</head>
+<body>
+
+  <h1>Karta Cyklu – Metoda Rötzera</h1>
+
+  <!-- 1. IMPORT CSV Z BEURER OT 30 -->
+  <div class="card">
+    <h2>1. Import z termometru (CSV)</h2>
+    <input type="file" id="csvInput" accept=".csv" style="display:none;">
+    <input type="file" id="jsonInput" accept=".json" style="display:none;">
+    <div class="row">
+      <button class="btn" onclick="document.getElementById('csvInput').click()">📂 Wgraj CSV z Beurer</button>
+      <button class="btn btn-outline" onclick="exportBackup()">💾 Zapisz kopię</button>
+      <button class="btn btn-outline" onclick="document.getElementById('jsonInput').click()">📥 Wczytaj kopię</button>
+    </div>
+    <div id="importStatus" style="font-size:0.85rem; color:#495057; margin-top:8px;"></div>
+  </div>
+
+  <!-- 2. WYKRES I ANALIZA RÖTZERA -->
+  <div class="card">
+    <h2>2. Wykres i analiza</h2>
+    <div class="row" style="margin-bottom: 10px;">
+      <select id="cycleSelect" onchange="renderAll()"></select>
+    </div>
+    <div class="chart-wrapper">
+      <canvas id="tempChart" height="270"></canvas>
+    </div>
+    <div id="rotzerAnalysis" class="status-box">
+      Wgraj dane lub uzupełnij obserwacje, aby zobaczyć wyliczenia.
+    </div>
+  </div>
+
+  <!-- 3. FORMULARZ OBSERWACJI -->
+  <div class="card">
+    <h2>3. Obserwacje dnia</h2>
+    <label for="obsDate">Data obserwacji</label>
+    <input type="date" id="obsDate" onchange="loadDayToForm()">
+
+    <div class="row">
+      <div style="flex:1;">
+        <label for="obsTemp">Temperatura (°C)</label>
+        <input type="number" step="0.01" id="obsTemp" placeholder="np. 36.65">
+      </div>
+      <div style="flex:1;">
+        <label for="obsPeriod">Miesiączka / Krwawienie</label>
+        <select id="obsPeriod">
+          <option value="0">Brak</option>
+          <option value="1">Plamienie</option>
+          <option value="2">Skąpe</option>
+          <option value="3">Średnie</option>
+          <option value="4">Obfite</option>
+        </select>
+      </div>
+    </div>
+
+    <label for="obsMucus">Śluz szyjkowy (odczucie i wygląd)</label>
+    <select id="obsMucus">
+      <option value="0">Brak / Sucho</option>
+      <option value="1">Wilgotno (bez śluzu)</option>
+      <option value="2">Mętny / Lepki / Kremowy</option>
+      <option value="3">Przejrzysty / Rozciągliwy / Mokro (szczytowy)</option>
+    </select>
+
+    <label>Objawy i zakłócenia</label>
+    <div class="checkbox-group">
+      <label><input type="checkbox" id="obsPainOv"> Ból owulacyjny</label>
+      <label><input type="checkbox" id="obsPainPeriod"> Ból podbrzusza</label>
+      <label><input type="checkbox" id="obsBreast"> Tkliwość piersi</label>
+      <label><input type="checkbox" id="obsDisturbed"> Zakłócenie (nie liczyć temp.)</label>
+    </div>
+
+    <label for="obsNotes">Notatki ogólne</label>
+    <textarea id="obsNotes" rows="2" placeholder="Np. stres, podróż, leki, godzina pomiaru..."></textarea>
+
+    <div style="margin-top: 14px;">
+      <button class="btn" style="width:100%;" onclick="saveDay()">Zapisz dzień</button>
+    </div>
+  </div>
+
+  <!-- 4. TABELA DNI CYKLU -->
+  <div class="card">
+    <h2>4. Historia w bieżącym cyklu</h2>
+    <div style="overflow-x:auto;">
+      <table id="daysTable">
+        <thead>
+          <tr>
+            <th>Dzień</th>
+            <th>Data</th>
+            <th>Temp.</th>
+            <th>Śluz / Krew</th>
+            <th>Uwagi</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    Narzędzie ma charakter wyłącznie informacyjny i edukacyjny. W celu uzyskania porady medycznej lub diagnozy skonsultuj się ze specjalistą.
+  </div>
+
+<script>
+  let db = JSON.parse(localStorage.getItem('rotzer_db') || '{}');
+
+  document.getElementById('obsDate').valueAsDate = new Date();
+
+  function timeToMinutes(timeStr) {
+    const parts = timeStr.split(':');
+    if (parts.length < 2) return null;
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    if (isNaN(h) || isNaN(m)) return null;
+    return h * 60 + m;
+  }
+
+  // Import CSV z Beurer OT 30 (cel: 07:30, okno: 04:00 - 11:30)
+  document.getElementById('csvInput').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(event) {
+      const text = event.target.result;
+      const lines = text.split(/\r?\n/);
+      let importedCount = 0;
+
+      const TARGET_MINUTES = 7 * 60 + 30;
+      const MIN_MORNING = 4 * 60;
+      const MAX_MORNING = 11 * 60 + 30;
+
+      const dailyMeasurements = {};
+
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+
+        const cols = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
+        if (cols.length < 3) continue;
+
+        const dateStr = cols[0];
+        const timeStr = cols[1];
+        const tempStr = cols[2].replace(',', '.');
+        const tempVal = parseFloat(tempStr);
+        const mins = timeToMinutes(timeStr);
+
+        if (!dateStr || isNaN(tempVal) || mins === null) continue;
+        if (mins < MIN_MORNING || mins > MAX_MORNING) continue;
+
+        const diff = Math.abs(mins - TARGET_MINUTES);
+
+        if (!dailyMeasurements[dateStr] || diff < dailyMeasurements[dateStr].diff) {
+          dailyMeasurements[dateStr] = { time: timeStr, temp: tempVal, diff: diff };
+        }
+      }
+
+      for (const [date, data] of Object.entries(dailyMeasurements)) {
+        if (!db[date]) {
+          db[date] = { period: 0, mucus: 0, painOv: false, painPeriod: false, breast: false, disturbed: false, notes: '' };
+        }
+        db[date].temp = data.temp;
+        const cleanedNotes = (db[date].notes || '').replace(/^Pomiar:\s*\d{2}:\d{2}\.\s*/, '');
+        db[date].notes = (`Pomiar: ${data.time}. ` + cleanedNotes).trim();
+        importedCount++;
+      }
+
+      saveToStorage();
+      document.getElementById('importStatus').innerText = `Zaimportowano/zaktualizowano poranne pomiary (najbliżej 7:30): ${importedCount} dni.`;
+      updateCycleSelector();
+      loadDayToForm();
+      renderAll();
+      e.target.value = '';
+    };
+    reader.readAsText(file, 'UTF-8');
+  });
+
+  // Import kopii zapasowej JSON
+  document.getElementById('jsonInput').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(event) {
+      try {
+        const parsed = JSON.parse(event.target.result);
+        if (typeof parsed === 'object' && parsed !== null) {
+          db = parsed;
+          saveToStorage();
+          updateCycleSelector();
+          loadDayToForm();
+          renderAll();
+          document.getElementById('importStatus').innerText = 'Wczytano kopię zapasową!';
+        }
+      } catch (err) {
+        alert('Błąd podczas wczytywania pliku kopii zapasowej.');
+      }
+      e.target.value = '';
+    };
+    reader.readAsText(file, 'UTF-8');
+  });
+
+  function saveToStorage() {
+    localStorage.setItem('rotzer_db', JSON.stringify(db));
+  }
+
+  function loadDayToForm() {
+    const date = document.getElementById('obsDate').value;
+    const entry = db[date] || {};
+    document.getElementById('obsTemp').value = entry.temp || '';
+    document.getElementById('obsPeriod').value = entry.period || '0';
+    document.getElementById('obsMucus').value = entry.mucus || '0';
+    document.getElementById('obsPainOv').checked = !!entry.painOv;
+    document.getElementById('obsPainPeriod').checked = !!entry.painPeriod;
+    document.getElementById('obsBreast').checked = !!entry.breast;
+    document.getElementById('obsDisturbed').checked = !!entry.disturbed;
+    document.getElementById('obsNotes').value = entry.notes || '';
+  }
+
+  function saveDay() {
+    const date = document.getElementById('obsDate').value;
+    if (!date) return alert('Wybierz datę!');
+
+    const tempVal = parseFloat(document.getElementById('obsTemp').value);
+    db[date] = {
+      temp: isNaN(tempVal) ? null : tempVal,
+      period: parseInt(document.getElementById('obsPeriod').value, 10),
+      mucus: parseInt(document.getElementById('obsMucus').value, 10),
+      painOv: document.getElementById('obsPainOv').checked,
+      painPeriod: document.getElementById('obsPainPeriod').checked,
+      breast: document.getElementById('obsBreast').checked,
+      disturbed: document.getElementById('obsDisturbed').checked,
+      notes: document.getElementById('obsNotes').value.trim()
+    };
+
+    saveToStorage();
+    updateCycleSelector();
+    renderAll();
+    alert('Zapisano obserwację!');
+  }
+
+  function getCycles() {
+    const dates = Object.keys(db).sort();
+    if (dates.length === 0) return [];
+
+    let cycles = [];
+    let currentCycle = [];
+
+    dates.forEach((date) => {
+      const entry = db[date];
+      const isNewPeriod = entry.period >= 2 && (currentCycle.length === 0 ||
+        (currentCycle.length > 10 && db[currentCycle[currentCycle.length - 1]].period === 0));
+
+      if (isNewPeriod && currentCycle.length > 0) {
+        cycles.push(currentCycle);
+        currentCycle = [];
+      }
+      currentCycle.push(date);
+    });
+
+    if (currentCycle.length > 0) cycles.push(currentCycle);
+    return cycles.reverse();
+  }
+
+  function updateCycleSelector() {
+    const cycles = getCycles();
+    const select = document.getElementById('cycleSelect');
+    const prevVal = select.value;
+    select.innerHTML = '';
+
+    cycles.forEach((c, index) => {
+      const opt = document.createElement('option');
+      opt.value = index;
+      opt.innerText = `Cykl: od ${c[0]} (${c.length} dni)`;
+      select.appendChild(opt);
+    });
+
+    if (prevVal && prevVal < cycles.length) select.value = prevVal;
+  }
+
+  function analyzeRotzer(cycleDates) {
+    let peakMucusIdx = -1;
+    for (let i = 0; i < cycleDates.length - 1; i++) {
+      if (db[cycleDates[i]].mucus === 3 && db[cycleDates[i + 1]].mucus < 3) {
+        peakMucusIdx = i;
+      }
+    }
+
+    let temps = cycleDates.map((d, idx) => ({
+      idx,
+      date: d,
+      temp: db[d].disturbed ? null : db[d].temp
+    }));
+
+    let coverline = null;
+    let firstHighIdx = -1;
+    let infertileStartIdx = -1;
+
+    for (let i = 6; i < temps.length - 2; i++) {
+      if (temps[i].temp === null) continue;
+
+      let prev6 = [];
+      for (let j = i - 1; j >= 0 && prev6.length < 6; j--) {
+        if (temps[j].temp !== null) prev6.push(temps[j].temp);
+      }
+      if (prev6.length < 6) continue;
+
+      const maxLow = Math.max(...prev6);
+      const t1 = temps[i].temp;
+      const t2 = temps[i + 1].temp;
+      const t3 = temps[i + 2].temp;
+
+      if (t1 > maxLow && t2 !== null && t2 > maxLow && t3 !== null && t3 >= +(maxLow + 0.2).toFixed(2)) {
+        coverline = maxLow;
+        firstHighIdx = i;
+        const tempEndIdx = i + 2;
+        const mucusEndIdx = peakMucusIdx !== -1 ? peakMucusIdx + 3 : tempEndIdx;
+        infertileStartIdx = Math.max(tempEndIdx, mucusEndIdx);
+        break;
+      }
+    }
+
+    return { coverline, firstHighIdx, peakMucusIdx, infertileStartIdx };
+  }
+
+  function renderAll() {
+    const cycles = getCycles();
+    const tbody = document.querySelector('#daysTable tbody');
+    tbody.innerHTML = '';
+
+    if (cycles.length === 0) {
+      drawChart([], {});
+      return;
+    }
+
+    const selectedIdx = parseInt(document.getElementById('cycleSelect').value || '0', 10);
+    const cycleDates = cycles[selectedIdx];
+    const analysis = analyzeRotzer(cycleDates);
+
+    const mucusLabels = ['Brak', 'Wilgotno', 'Mętny/Lepki', 'Szczytowy (Białko)'];
+    const periodLabels = ['', 'Plamienie', 'Skąpa', 'Średnia', 'Obfita'];
+
+    cycleDates.forEach((date, idx) => {
+      const d = db[date];
+      const tr = document.createElement('tr');
+      tr.onclick = () => {
+        document.getElementById('obsDate').value = date;
+        loadDayToForm();
+        window.scrollTo({ top: document.getElementById('obsDate').offsetTop - 20, behavior: 'smooth' });
+      };
+
+      let tags = '';
+      if (d.period > 0) tags += `<span class="tag tag-period">${periodLabels[d.period]}</span> `;
+      if (d.mucus > 0) tags += `<span class="tag tag-mucus">${mucusLabels[d.mucus]}</span> `;
+      if (idx === analysis.peakMucusIdx) tags += `<span class="tag" style="background:#b197fc;color:#fff;">SZCZYT</span> `;
+
+      let tempDisplay = d.temp ? `${d.temp.toFixed(2)}°C` : '-';
+      if (d.disturbed) tempDisplay = `<s>${tempDisplay}</s> <span class="tag tag-dist">Zakł.</span>`;
+
+      let pains = [];
+      if (d.painOv) pains.push('Ból owul.');
+      if (d.painPeriod) pains.push('Ból podbrz.');
+      if (d.breast) pains.push('Piersi');
+      const notesFull = [pains.join(', '), d.notes].filter(Boolean).join(' | ');
+
+      tr.innerHTML = `
+        <td><strong>${idx + 1}</strong></td>
+        <td>${date.slice(5)}</td>
+        <td>${tempDisplay}</td>
+        <td>${tags || '-'}</td>
+        <td>${notesFull}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    const statusDiv = document.getElementById('rotzerAnalysis');
+    let summaryHtml = '';
+    if (analysis.peakMucusIdx !== -1) {
+      summaryHtml += `💧 <strong>Dzień szczytu śluzu:</strong> ${analysis.peakMucusIdx + 1}. dzień cyklu (${cycleDates[analysis.peakMucusIdx]})<br>`;
+    } else {
+      summaryHtml += `💧 <strong>Szczyt śluzu:</strong> jeszcze nie wyznaczono<br>`;
+    }
+
+    if (analysis.coverline !== null) {
+      summaryHtml += `🌡️ <strong>Linia podstawowa:</strong> ${analysis.coverline.toFixed(2)}°C (skok od ${analysis.firstHighIdx + 1}. dnia)<br>`;
+      if (analysis.infertileStartIdx < cycleDates.length) {
+        summaryHtml += `✅ <strong>Faza niepłodności poowulacyjnej:</strong> od wieczora ${analysis.infertileStartIdx + 1}. dnia cyklu (${cycleDates[analysis.infertileStartIdx]})`;
+      } else {
+        summaryHtml += `⏳ <strong>Faza niepłodności:</strong> trwa potwierdzanie (wymagany 3. dzień po szczycie i 3. wyższa temp.)`;
+      }
+    } else {
+      summaryHtml += `🌡️ <strong>Skok temperatury:</strong> brak potwierdzonego skoku (wymagane 6 niskich i 3 wyższe temp.)`;
+    }
+    statusDiv.innerHTML = summaryHtml;
+
+    drawChart(cycleDates, analysis);
+  }
+
+  // Własny silnik rysowania wykresu Canvas (działa w 100% offline bez zewnętrznych bibliotek)
+  function drawChart(cycleDates, analysis) {
+    const canvas = document.getElementById('tempChart');
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const minWidth = Math.max(canvas.parentElement.clientWidth, cycleDates.length * 34 + 60);
+    const height = 270;
+
+    canvas.width = minWidth * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = minWidth + 'px';
+    canvas.style.height = height + 'px';
+    ctx.scale(dpr, dpr);
+
+    ctx.clearRect(0, 0, minWidth, height);
+
+    const padLeft = 44;
+    const padRight = 20;
+    const padTop = 20;
+    const padBottom = 38;
+    const plotW = minWidth - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    // Zakres temperatur na osi Y (co 0.05°C)
+    let validTemps = cycleDates.map(d => db[d].temp).filter(t => t !== null && !isNaN(t));
+    let minT = validTemps.length ? Math.floor((Math.min(...validTemps) - 0.1) * 20) / 20 : 36.10;
+    let maxT = validTemps.length ? Math.ceil((Math.max(...validTemps) + 0.1) * 20) / 20 : 37.10;
+    if (maxT - minT < 0.6) maxT = minT + 0.6;
+
+    const getY = (t) => padTop + plotH - ((t - minT) / (maxT - minT)) * plotH;
+    const getX = (idx) => padLeft + (cycleDates.length <= 1 ? plotW / 2 : (idx / (cycleDates.length - 1)) * plotW);
+
+    // Siatka pozioma co 0.05°C
+    ctx.font = '10px -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    for (let t = minT; t <= maxT + 0.001; t += 0.05) {
+      const y = getY(t);
+      const isTenth = Math.abs(Math.round(t * 10) - t * 10) < 0.01;
+      ctx.strokeStyle = isTenth ? '#ced4da' : '#f1f3f5';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(minWidth - padRight, y);
+      ctx.stroke();
+
+      if (isTenth) {
+        ctx.fillStyle = '#495057';
+        ctx.fillText(t.toFixed(2), padLeft - 6, y);
+      }
+    }
+
+    if (cycleDates.length === 0) {
+      ctx.fillStyle = '#868e96';
+      ctx.textAlign = 'center';
+      ctx.fillText('Brak danych do wyświetlenia wykresu', minWidth / 2, height / 2);
+      return;
+    }
+
+    // Siatka pionowa (dni cyklu)
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    cycleDates.forEach((d, idx) => {
+      const x = getX(idx);
+      ctx.strokeStyle = '#f1f3f5';
+      ctx.beginPath();
+      ctx.moveTo(x, padTop);
+      ctx.lineTo(x, padTop + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = '#495057';
+      ctx.fillText(`${idx + 1}`, x, padTop + plotH + 6);
+      ctx.fillStyle = '#868e96';
+      ctx.fillText(d.slice(8), x, padTop + plotH + 19);
+    });
+
+    // Linia podstawowa (Coverline)
+    if (analysis.coverline !== null) {
+      const cy = getY(analysis.coverline);
+      ctx.save();
+      ctx.strokeStyle = '#1864ab';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padLeft, cy);
+      ctx.lineTo(minWidth - padRight, cy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Linia łącząca niezakłócone temperatury
+    ctx.strokeStyle = '#d6336c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    cycleDates.forEach((d, idx) => {
+      const entry = db[d];
+      if (entry.temp !== null && !entry.disturbed) {
+        const x = getX(idx);
+        const y = getY(entry.temp);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+    });
+    ctx.stroke();
+
+    // Punkty pomiarowe
+    cycleDates.forEach((d, idx) => {
+      const entry = db[d];
+      if (entry.temp !== null) {
+        const x = getX(idx);
+        const y = getY(entry.temp);
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        if (entry.disturbed) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = '#fd7e14';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#d6336c';
+          ctx.fill();
+        }
+      }
+    });
+  }
+
+  function exportBackup() {
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(db, null, 2));
+    const dlAnchor = document.createElement('a');
+    dlAnchor.setAttribute("href", dataStr);
+    dlAnchor.setAttribute("download", `karta_cyklu_backup_${new Date().toISOString().slice(0,10)}.json`);
+    document.body.appendChild(dlAnchor);
+    dlAnchor.click();
+    dlAnchor.remove();
+  }
+
+  window.addEventListener('resize', renderAll);
+  updateCycleSelector();
+  loadDayToForm();
+  renderAll();
+</script>
+</body>
+</html>
